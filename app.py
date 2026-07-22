@@ -39,8 +39,8 @@ def build_chart(df):
     chart_df = df.copy()
     # Convert UTC to local time; Altair doesn't handle timezone-aware datetimes well
     if "_time" in chart_df.columns:
-        # Data from InfluxDB is UTC-aware; convert to local naive datetime for Altair
-        chart_df["_time"] = chart_df["_time"].dt.tz_convert(None)
+        local_tz = pd.Timestamp.now().astimezone().tzinfo
+        chart_df["_time"] = chart_df["_time"].dt.tz_convert(local_tz).dt.tz_localize(None)
 
     # Line layer: distance over time (only rows where distance exists)
     line_df = chart_df.dropna(subset=["distance_cm"]).copy()
@@ -89,7 +89,9 @@ def main():
     with col_ctrl2:
         auto_refresh = st.toggle("Auto-refresh", value=False)
     with col_ctrl3:
-        st.markdown("", unsafe_allow_html=True)
+        refresh_btn = st.button("⟳", use_container_width=True)
+        if refresh_btn:
+            st.rerun()
 
     render_dashboard(time_range, auto_refresh)
 
