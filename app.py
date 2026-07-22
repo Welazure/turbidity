@@ -94,8 +94,10 @@ def main():
         if refresh_btn:
             st.rerun()
 
+    # --- Countdown ---
+    if "refresh_time" not in st.session_state:
+        st.session_state.refresh_time = datetime.now()
     if auto_refresh:
-        # Auto-refresh interval selector
         if "refresh_interval" not in st.session_state:
             st.session_state.refresh_interval = 30
         interval = st.selectbox(
@@ -107,15 +109,22 @@ def main():
         )
         if interval != st.session_state.refresh_interval:
             st.session_state.refresh_interval = interval
+            st.session_state.refresh_time = datetime.now()
 
-        # Countdown progress bar
-        remaining = st.empty()
+        elapsed = (datetime.now() - st.session_state.refresh_time).total_seconds()
+        if elapsed >= interval:
+            st.session_state.refresh_time = datetime.now()
+        else:
+            remaining = st.empty()
+            remaining.info(f"Next refresh in {max(0, int(interval - elapsed))}s")
+
         st_autorefresh(interval=st.session_state.refresh_interval * 1000, key="auto-refresh")
-        remaining.progress(1 - (datetime.now().second % st.session_state.refresh_interval) / st.session_state.refresh_interval)
     else:
         st.markdown("")
 
-    render_dashboard(time_range, auto_refresh)
+    # Capture button state before auto-refresh reset
+    with st.container():
+        render_dashboard(time_range, auto_refresh)
 
 
 def render_dashboard(time_range, auto_refresh):
@@ -173,24 +182,34 @@ def render_dashboard(time_range, auto_refresh):
     period_options = ["daily", "weekly", "monthly"]
     period_hours_map = {"daily": 24, "weekly": 168, "monthly": 720}
 
+    # Initialize session state keys if missing
+    if "summary_period" not in st.session_state:
+        st.session_state.summary_period = "daily"
+    if "summary_result" not in st.session_state:
+        st.session_state.summary_result = None
+
+    selected_period = st.session_state.summary_period
+    summary_period = st.selectbox(
+        "Period",
+        period_options,
+        index=period_options.index(selected_period),
+        label_visibility="collapsed",
+        key="summary_period_select",
+    )
+    if summary_period != selected_period:
+        st.session_state.summary_result = None
+        st.session_state.summary_period = summary_period
+
     col_s1, col_s2 = st.columns([2, 1])
     with col_s1:
-        summary_period = st.selectbox(
-            "Period",
-            period_options,
-            index=period_options.index(st.session_state.get("summary_period", "daily")),
-            label_visibility="collapsed",
-            key="summary_period_select",
-        )
+        st.text(f"{st.session_state.summary_period} period")
     with col_s2:
         generate_btn = st.button("Generate Summary", use_container_width=True)
-
-    st.session_state.summary_period = summary_period
 
     if generate_btn:
         with st.spinner("Generating summary..."):
             try:
-                summary_df = cached_query(period_hours_map[summary_period])
+                summary_df = cached_query(period_hours_map[st.session_state.summary_period])
             except influx.InfluxDBError as e:
                 st.error(f"Failed to fetch data for summary: {e}")
                 summary_df = None
@@ -199,19 +218,15 @@ def render_dashboard(time_range, auto_refresh):
                 try:
                     config = influx.InfluxDBConfig.from_env()
                     content = ""
-                    for chunk in influx.generate_summary(summary_df, config, summary_period):
+                    for chunk in influx.generate_summary(summary_df, config, st.session_state.summary_period):
                         content += chunk
                     st.session_state.summary_result = content
-                    st.session_state.summary_key = summary_period
-                    st.rerun()
                 except Exception as e:
                     st.error(f"Failed to generate summary: {e}")
             else:
                 st.warning("No data available for the selected period.")
-                del st.session_state.summary_result
 
-    # Display cached summary
-    if "summary_result" in st.session_state:
+    if st.session_state.summary_result:
         st.markdown(st.session_state.summary_result)
 
 
