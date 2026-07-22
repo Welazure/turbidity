@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 import altair as alt
 import pandas as pd
 import streamlit as st
+from streamlit_autorefresh import st_autorefresh
 
 import influx
 
@@ -90,16 +91,10 @@ def main():
     with col_ctrl3:
         st.markdown("", unsafe_allow_html=True)
 
-    # Auto-refresh: use a session_state counter so st.rerun() invalidates cache
-    if "refresh_ctr" not in st.session_state:
-        st.session_state.refresh_ctr = 0
-    if auto_refresh:
-        st.session_state.refresh_ctr += 1
-
     render_dashboard(time_range, auto_refresh)
 
     if auto_refresh:
-        st.rerun()
+        st_autorefresh(interval=30000, key="auto-refresh")
 
 
 def render_dashboard(time_range, auto_refresh):
