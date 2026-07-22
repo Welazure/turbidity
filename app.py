@@ -40,8 +40,10 @@ def build_chart(df):
     chart_df = df.copy()
     # Convert UTC to local time; Altair doesn't handle timezone-aware datetimes well
     if "_time" in chart_df.columns:
-        local_tz = pd.Timestamp.now().astimezone().tzinfo
-        chart_df["_time"] = chart_df["_time"].dt.tz_convert(local_tz).dt.tz_localize(None)
+        offset = datetime.now().astimezone().utcoffset()
+        if offset.total_seconds() != 0:
+            chart_df["_time"] = chart_df["_time"] + pd.Timedelta(seconds=offset.total_seconds())
+        chart_df["_time"] = chart_df["_time"].dt.tz_localize(None)
 
     # Line layer: distance over time (only rows where distance exists)
     line_df = chart_df.dropna(subset=["distance_cm"]).copy()
