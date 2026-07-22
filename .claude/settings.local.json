@@ -6,7 +6,8 @@
       "Bash(rtk ls:*)",
       "Bash(python:*)",
       "Bash(rtk grep:*)",
-      "Bash(rtk read:*)"
+      "Bash(rtk read:*)",
+      "Bash(rtk pytest:*)"
     ]
   }
 }

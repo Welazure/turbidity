@@ -51,14 +51,18 @@ def build_chart(df):
 
     # Scatter layer: turbidity overlay
     scatter_df = chart_df.dropna(subset=["turbidity_state"]).copy()
-    scatter_df["label"] = scatter_df["turbidity_state"].apply(influx.turbidity_label)
-    scatter_df["color"] = scatter_df["turbidity_state"].apply(influx.turbidity_color)
+    scatter_df["turb_label"] = scatter_df["turbidity_state"].apply(influx.turbidity_label)
 
     scatter = alt.Chart(scatter_df).mark_point(size=80, filled=True).encode(
         x=alt.X("_time:T", title="Time"),
         y=alt.Y("distance_cm:Q"),
-        color=alt.Color("color:N", scale=alt.Scale(scheme=""), legend=None),
-        tooltip=["_time:T", "distance_cm:Q", "label:N"],
+        color=alt.Color(
+            "turbidity_state:Q",
+            scale=alt.Scale(domain=[0, 1], range=["#22c55e", "#ef4444"]),
+            legend=None,
+            title=None,
+        ),
+        tooltip=["_time:T", "distance_cm:Q", "turb_label:N"],
     )
 
     chart = (line + scatter).properties(
