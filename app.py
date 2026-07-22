@@ -4,7 +4,6 @@ Shows distance (water level) chart with turbidity overlay,
 status cards, time range selector, and auto-refresh toggle.
 """
 
-import time
 from datetime import datetime, timedelta, timezone
 
 import altair as alt
@@ -37,9 +36,10 @@ def build_chart(df):
         return None
 
     chart_df = df.copy()
-    # Altair doesn't handle datetime with timezone well; strip tz
+    # Convert UTC to local time; Altair doesn't handle timezone-aware datetimes well
     if "_time" in chart_df.columns:
-        chart_df["_time"] = chart_df["_time"].dt.tz_localize(None)
+        # Data from InfluxDB is UTC-aware; convert to local naive datetime for Altair
+        chart_df["_time"] = chart_df["_time"].dt.tz_convert(None)
 
     # Line layer: distance over time (only rows where distance exists)
     line_df = chart_df.dropna(subset=["distance_cm"]).copy()
@@ -90,17 +90,19 @@ def main():
     with col_ctrl3:
         st.markdown("", unsafe_allow_html=True)
 
+    # Auto-refresh: use a session_state counter so st.rerun() invalidates cache
+    if "refresh_ctr" not in st.session_state:
+        st.session_state.refresh_ctr = 0
     if auto_refresh:
-        interval = 30  # seconds
-        while True:
-            render_dashboard(time_range, interval)
-            time.sleep(interval)
+        st.session_state.refresh_ctr += 1
 
-    else:
-        render_dashboard(time_range, None)
+    render_dashboard(time_range, auto_refresh)
+
+    if auto_refresh:
+        st.rerun()
 
 
-def render_dashboard(time_range, interval_sec):
+def render_dashboard(time_range, auto_refresh):
     """Render all dashboard panels."""
     hours = TIME_RANGES[time_range]
 
