@@ -137,3 +137,82 @@ def turbidity_color(state):
         return "#9ca3af"
     key = round(state)
     return TURBIDITY_COLORS.get(key, "#9ca3af")
+
+
+def generate_summary(df, config, period_label):
+    """Query Ollama for water quality summary.
+
+    Yields string chunks from the LLM response stream.
+
+    Args:
+        df: DataFrame with _time, distance_cm, turbidity_state columns.
+        config: InfluxDBConfig with OLLAMA_URL/OLLAMA_MODEL env support.
+        period_label: Human-readable period string (e.g. "daily", "weekly").
+
+    Returns:
+        Generator of response string chunks.
+    """
+    if df.empty:
+        yield "No data available for the selected period."
+        return
+
+    # Build prompt from summary stats + sample data
+    n_points = len(df)
+    sample = df.tail(50)
+
+    dist_vals = sample["distance_cm"].dropna()
+    turb_vals = sample["turbidity_state"].dropna()
+
+    if not dist_vals.empty:
+        dist_min = dist_vals.min()
+        dist_max = dist_vals.max()
+        dist_mean = dist_vals.mean()
+    else:
+        dist_min = dist_max = dist_mean = None
+
+    turb_count = 0
+    if not turb_vals.empty:
+        turb_count = int(turb_vals.round().sum())
+
+    # Format sample rows for LLM
+    rows = []
+    for _, row in sample.iterrows():
+        t = row.get("_time")
+        if hasattr(t, "isoformat"):
+            t = t.isoformat()
+        d = row.get("distance_cm", "")
+        tb = row.get("turbidity_state", "")
+        rows.append(f"  {t} | dist={d} | turbidity={tb}")
+    sample_text = "\n".join(rows)
+
+    prompt = (
+        f"Analyze the following water reservoir data for the period: {period_label}.\n\n"
+        f"Stats:\n"
+        f"  Data points: {n_points}\n"
+        f"  Distance (cm): min={dist_min:.1f} max={dist_max:.1f} mean={dist_mean:.1f}"
+        f"{' (no distance data)' if dist_min is None else ''}\n"
+        f"  Turbidity events (turbid): {turb_count}\n\n"
+        f"Sample data (last 50 points):\n{sample_text}\n\n"
+        f"Provide: water level trend, turbidity anomaly alerts, overall health assessment."
+    )
+
+    ollama_url = os.environ.get("OLLAMA_URL", "http://gx10-ai:11434/v1")
+    ollama_model = os.environ.get("OLLAMA_MODEL", "deepseek-r1:latest")
+
+    try:
+        from openai import OpenAI
+        client = OpenAI(base_url=ollama_url, api_key="ollama")
+
+        stream = client.chat.completions.create(
+            model=ollama_model,
+            messages=[{"role": "user", "content": prompt}],
+            stream=True,
+        )
+
+        for chunk in stream:
+            content = chunk.choices[0].delta.content if chunk.choices and chunk.choices[0].delta else None
+            if content is not None:
+                yield content
+
+    except Exception as e:
+        yield f"[Error connecting to Ollama: {e}]"

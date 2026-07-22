@@ -144,6 +144,37 @@ def render_dashboard(time_range, interval_sec):
     else:
         st.info("No chart data available.")
 
+    # --- LLM Summary ---
+    st.divider()
+    st.subheader("LLM Summary")
+
+    period_options = ["daily", "weekly", "monthly"]
+    period_hours_map = {"daily": 24, "weekly": 168, "monthly": 720}
+
+    col_s1, col_s2 = st.columns([2, 1])
+    with col_s1:
+        summary_period = st.selectbox("Period", period_options, label_visibility="collapsed")
+    with col_s2:
+        generate_btn = st.button("Generate Summary", use_container_width=True)
+
+    if generate_btn:
+        with st.spinner("Generating summary..."):
+            try:
+                summary_df = cached_query(period_hours_map[summary_period])
+            except influx.InfluxDBError as e:
+                st.error(f"Failed to fetch data for summary: {e}")
+                summary_df = None
+
+            if summary_df is not None:
+                try:
+                    config = influx.InfluxDBConfig.from_env()
+                    stream = influx.generate_summary(summary_df, config, summary_period)
+                    st.write_stream(stream)
+                except Exception as e:
+                    st.error(f"Failed to generate summary: {e}")
+            else:
+                st.warning("No data available for the selected period.")
+
 
 if __name__ == "__main__":
     main()
