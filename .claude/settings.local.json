@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(rtk pip:*)",
+      "Bash(rtk git:*)",
+      "Bash(rtk ls:*)",
+      "Bash(python:*)",
+      "Bash(rtk grep:*)",
+      "Bash(rtk read:*)"
+    ]
+  }
+}

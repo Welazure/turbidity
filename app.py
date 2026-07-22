@@ -1,0 +1,149 @@
+"""Streamlit dashboard for water reservoir monitoring.
+
+Shows distance (water level) chart with turbidity overlay,
+status cards, time range selector, and auto-refresh toggle.
+"""
+
+import time
+from datetime import datetime, timedelta, timezone
+
+import altair as alt
+import pandas as pd
+import streamlit as st
+
+import influx
+
+
+TIME_RANGES = {"1h": 1, "6h": 6, "24h": 24, "7d": 168}
+
+
+@st.cache_data(ttl=60)
+def cached_query(time_range_hours: int):
+    """Cached query wrapper for Streamlit."""
+    config = influx.InfluxDBConfig.from_env()
+    return influx.query_data(config, time_range_hours)
+
+
+@st.cache_data(ttl=60)
+def cached_latest(time_range_hours: int):
+    """Cached latest values wrapper for Streamlit."""
+    config = influx.InfluxDBConfig.from_env()
+    return influx.get_latest_values(config, time_range_hours)
+
+
+def build_chart(df):
+    """Build Altair layered chart: line + colored scatter."""
+    if df.empty:
+        return None
+
+    chart_df = df.copy()
+    # Altair doesn't handle datetime with timezone well; strip tz
+    if "_time" in chart_df.columns:
+        chart_df["_time"] = chart_df["_time"].dt.tz_localize(None)
+
+    # Line layer: distance over time (only rows where distance exists)
+    line_df = chart_df.dropna(subset=["distance_cm"]).copy()
+
+    line = alt.Chart(line_df).mark_line(interpolate="monotone", strokeWidth=2).encode(
+        x=alt.X("_time:T", title="Time"),
+        y=alt.Y("distance_cm:Q", title="Distance (cm)"),
+    )
+
+    # Scatter layer: turbidity overlay
+    scatter_df = chart_df.dropna(subset=["turbidity_state"]).copy()
+    scatter_df["label"] = scatter_df["turbidity_state"].apply(influx.turbidity_label)
+    scatter_df["color"] = scatter_df["turbidity_state"].apply(influx.turbidity_color)
+
+    scatter = alt.Chart(scatter_df).mark_point(size=80, filled=True).encode(
+        x=alt.X("_time:T", title="Time"),
+        y=alt.Y("distance_cm:Q"),
+        color=alt.Color("color:N", scale=alt.Scale(scheme=""), legend=None),
+        tooltip=["_time:T", "distance_cm:Q", "label:N"],
+    )
+
+    chart = (line + scatter).properties(
+        width=700,
+        height=400,
+    )
+    return chart
+
+
+def main():
+    st.set_page_config(page_title="Reservoir Monitor", layout="wide")
+    st.title("Water Reservoir Dashboard")
+
+    # --- Controls row ---
+    col_ctrl1, col_ctrl2, col_ctrl3 = st.columns([2, 2, 1])
+    with col_ctrl1:
+        time_range = st.radio(
+            "Time Range",
+            options=list(TIME_RANGES.keys()),
+            horizontal=True,
+            label_visibility="collapsed",
+        )
+    with col_ctrl2:
+        auto_refresh = st.toggle("Auto-refresh", value=False)
+    with col_ctrl3:
+        st.markdown("", unsafe_allow_html=True)
+
+    if auto_refresh:
+        interval = 30  # seconds
+        while True:
+            render_dashboard(time_range, interval)
+            time.sleep(interval)
+
+    else:
+        render_dashboard(time_range, None)
+
+
+def render_dashboard(time_range, interval_sec):
+    """Render all dashboard panels."""
+    hours = TIME_RANGES[time_range]
+
+    # --- Status cards ---
+    try:
+        latest = cached_latest(hours)
+    except influx.InfluxDBError as e:
+        st.error(f"Connection failed: {e}")
+        return
+
+    if latest["distance_cm"] is None:
+        st.warning("No data in selected time range.")
+        return
+
+    c1, c2 = st.columns(2)
+    with c1:
+        dist = latest["distance_cm"]
+        if dist is not None:
+            st.metric("Distance (water level)", f"{dist:.1f} cm")
+        else:
+            st.metric("Distance (water level)", "N/A")
+    with c2:
+        turb = latest["turbidity_state"]
+        label = influx.turbidity_label(turb)
+        color = influx.turbidity_color(turb)
+        if turb is not None:
+            st.metric("Turbidity State", f"{label}", delta_color="off")
+        else:
+            st.metric("Turbidity State", "N/A")
+
+    # --- Chart ---
+    try:
+        df = cached_query(hours)
+    except influx.InfluxDBError as e:
+        st.error(f"Connection failed: {e}")
+        return
+
+    if df.empty:
+        st.info("No data in selected time range. Try a wider time range.")
+        return
+
+    chart = build_chart(df)
+    if chart:
+        st.altair_chart(chart, use_container_width=True)
+    else:
+        st.info("No chart data available.")
+
+
+if __name__ == "__main__":
+    main()

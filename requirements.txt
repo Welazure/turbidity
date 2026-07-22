@@ -1,0 +1,6 @@
+influxdb-client
+python-dotenv
+streamlit
+pandas
+altair
+openai
