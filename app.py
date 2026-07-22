@@ -14,7 +14,7 @@ import streamlit as st
 import influx
 
 
-TIME_RANGES = {"1h": 1, "6h": 6, "24h": 24, "7d": 168}
+TIME_RANGES = {"1m": 1/60, "5m": 5/60, "15m": 15/60, "30m": 30/60, "1h": 1, "6h": 6, "24h": 24, "7d": 168}
 
 
 @st.cache_data(ttl=60)
