@@ -15,6 +15,7 @@ import influx
 
 
 TIME_RANGES = {"1m": 1/60, "5m": 5/60, "15m": 15/60, "30m": 30/60, "1h": 1, "6h": 6, "24h": 24, "7d": 168}
+REFRESH_INTERVALS = [5, 15, 30, 60, 120]
 
 
 @st.cache_data(ttl=60)
@@ -78,7 +79,7 @@ def main():
     st.title("Water Reservoir Dashboard")
 
     # --- Controls row ---
-    col_ctrl1, col_ctrl2, col_ctrl3 = st.columns([2, 2, 1])
+    col_ctrl1, col_ctrl2, col_ctrl3, col_ctrl4 = st.columns([3, 1.5, 0.5, 1])
     with col_ctrl1:
         time_range = st.radio(
             "Time Range",
@@ -93,10 +94,28 @@ def main():
         if refresh_btn:
             st.rerun()
 
-    render_dashboard(time_range, auto_refresh)
-
     if auto_refresh:
-        st_autorefresh(interval=30000, key="auto-refresh")
+        # Auto-refresh interval selector
+        if "refresh_interval" not in st.session_state:
+            st.session_state.refresh_interval = 30
+        interval = st.selectbox(
+            "",
+            options=REFRESH_INTERVALS,
+            index=REFRESH_INTERVALS.index(st.session_state.refresh_interval),
+            label_visibility="collapsed",
+            key="interval_select",
+        )
+        if interval != st.session_state.refresh_interval:
+            st.session_state.refresh_interval = interval
+
+        # Countdown progress bar
+        remaining = st.empty()
+        st_autorefresh(interval=st.session_state.refresh_interval * 1000, key="auto-refresh")
+        remaining.progress(1 - (datetime.now().second % st.session_state.refresh_interval) / st.session_state.refresh_interval)
+    else:
+        st.markdown("")
+
+    render_dashboard(time_range, auto_refresh)
 
 
 def render_dashboard(time_range, auto_refresh):
@@ -156,9 +175,17 @@ def render_dashboard(time_range, auto_refresh):
 
     col_s1, col_s2 = st.columns([2, 1])
     with col_s1:
-        summary_period = st.selectbox("Period", period_options, label_visibility="collapsed")
+        summary_period = st.selectbox(
+            "Period",
+            period_options,
+            index=period_options.index(st.session_state.get("summary_period", "daily")),
+            label_visibility="collapsed",
+            key="summary_period_select",
+        )
     with col_s2:
         generate_btn = st.button("Generate Summary", use_container_width=True)
+
+    st.session_state.summary_period = summary_period
 
     if generate_btn:
         with st.spinner("Generating summary..."):
@@ -171,12 +198,21 @@ def render_dashboard(time_range, auto_refresh):
             if summary_df is not None:
                 try:
                     config = influx.InfluxDBConfig.from_env()
-                    stream = influx.generate_summary(summary_df, config, summary_period)
-                    st.write_stream(stream)
+                    content = ""
+                    for chunk in influx.generate_summary(summary_df, config, summary_period):
+                        content += chunk
+                    st.session_state.summary_result = content
+                    st.session_state.summary_key = summary_period
+                    st.rerun()
                 except Exception as e:
                     st.error(f"Failed to generate summary: {e}")
             else:
                 st.warning("No data available for the selected period.")
+                del st.session_state.summary_result
+
+    # Display cached summary
+    if "summary_result" in st.session_state:
+        st.markdown(st.session_state.summary_result)
 
 
 if __name__ == "__main__":
