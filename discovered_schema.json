@@ -1,10 +1,104 @@
 {
-  "measurements": [],
-  "sample_fields": {},
-  "sample_rows": [],
-  "errors": [
-    "Query failed: (400)\nReason: Bad Request\nHTTP response headers: HTTPHeaderDict({'Content-Type': 'application/json; charset=utf-8', 'Vary': 'Accept-Encoding', 'X-Influxdb-Build': 'OSS', 'X-Influxdb-Version': 'v2.9.1', 'X-Platform-Error-Code': 'invalid', 'Date': 'Wed, 22 Jul 2026 06:58:05 GMT', 'Content-Length': '98'})\nHTTP response body: b'{\"code\":\"invalid\",\"message\":\"failed to decode request body: organization name \\\\\"None\\\\\" not found\"}'\n",
-    "Measurement listing failed: (400)\nReason: Bad Request\nHTTP response headers: HTTPHeaderDict({'Content-Type': 'application/json; charset=utf-8', 'Vary': 'Accept-Encoding', 'X-Influxdb-Build': 'OSS', 'X-Influxdb-Version': 'v2.9.1', 'X-Platform-Error-Code': 'invalid', 'Date': 'Wed, 22 Jul 2026 06:58:05 GMT', 'Content-Length': '98'})\nHTTP response body: b'{\"code\":\"invalid\",\"message\":\"failed to decode request body: organization name \\\\\"None\\\\\" not found\"}'\n",
-    "Type check failed: (400)\nReason: Bad Request\nHTTP response headers: HTTPHeaderDict({'Content-Type': 'application/json; charset=utf-8', 'Vary': 'Accept-Encoding', 'X-Influxdb-Build': 'OSS', 'X-Influxdb-Version': 'v2.9.1', 'X-Platform-Error-Code': 'invalid', 'Date': 'Wed, 22 Jul 2026 06:58:06 GMT', 'Content-Length': '98'})\nHTTP response body: b'{\"code\":\"invalid\",\"message\":\"failed to decode request body: organization name \\\\\"None\\\\\" not found\"}'\n"
-  ]
+  "measurements": [
+    "water_quality"
+  ],
+  "sample_fields": [
+    {
+      "key": "depth_cm",
+      "type": "float"
+    },
+    {
+      "key": "ph",
+      "type": "float"
+    },
+    {
+      "key": "tds_ppm",
+      "type": "float"
+    },
+    {
+      "key": "temperature_c",
+      "type": "float"
+    }
+  ],
+  "sample_rows": [
+    "depth_cm",
+    "ph",
+    "tds_ppm",
+    "temperature_c"
+  ],
+  "errors": [],
+  "field_value_samples": {
+    "depth_cm": [
+      [
+        "23.55",
+        "float"
+      ],
+      [
+        "24.84",
+        "float"
+      ],
+      [
+        "26.13",
+        "float"
+      ],
+      [
+        "20.98",
+        "float"
+      ],
+      [
+        "19.7",
+        "float"
+      ]
+    ],
+    "ph": [
+      [
+        "7.03",
+        "float"
+      ],
+      [
+        "7.01",
+        "float"
+      ],
+      [
+        "7.04",
+        "float"
+      ],
+      [
+        "7.02",
+        "float"
+      ],
+      [
+        "6.91",
+        "float"
+      ]
+    ],
+    "tds_ppm": [
+      [
+        "96.1",
+        "float"
+      ],
+      [
+        "100.93",
+        "float"
+      ],
+      [
+        "97.51",
+        "float"
+      ],
+      [
+        "96.9",
+        "float"
+      ],
+      [
+        "97.31",
+        "float"
+      ]
+    ],
+    "temperature_c": [
+      [
+        "25.0",
+        "float"
+      ]
+    ]
+  }
 }

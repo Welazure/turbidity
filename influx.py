@@ -4,7 +4,6 @@ Query and transform water quality data for Streamlit consumption.
 """
 
 import os
-import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -38,10 +37,10 @@ class InfluxDBError(Exception):
 
 
 def query_data(config: InfluxDBConfig = None, time_range_hours: int = 24):
-    """Query InfluxDB for distance and turbidity data.
+    """Query InfluxDB for water quality metrics.
 
     Returns:
-        DataFrame with columns: _time, distance_cm, turbidity_state
+        DataFrame with columns: _time, depth_cm, ph, tds_ppm, temperature_c
         Empty DataFrame if no data.
     """
     if config is None:
@@ -62,9 +61,9 @@ def query_data(config: InfluxDBConfig = None, time_range_hours: int = 24):
     query = f'''from(bucket: "{config.bucket}")
   |> range(start: {start_str})
   |> filter(fn: (r) => r["_measurement"] == "{config.measurement}")
-  |> filter(fn: (r) => r["_field"] == "distance_cm" or r["_field"] == "turbidity_state")
+  |> filter(fn: (r) => r["_field"] == "depth_cm" or r["_field"] == "ph" or r["_field"] == "tds_ppm" or r["_field"] == "temperature_c")
   |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
-  |> keep(columns: ["_time", "distance_cm", "turbidity_state"])
+  |> keep(columns: ["_time", "depth_cm", "ph", "tds_ppm", "temperature_c"])
   |> sort(columns: ["_time"])'''
 
     try:
@@ -75,16 +74,14 @@ def query_data(config: InfluxDBConfig = None, time_range_hours: int = 24):
                 records.append(record.values)
 
         if not records:
-            return pd.DataFrame(columns=["_time", "distance_cm", "turbidity_state"])
+            return pd.DataFrame(columns=["_time", "depth_cm", "ph", "tds_ppm", "temperature_c"])
 
         df = pd.DataFrame(records)
 
-        # Normalize column names: InfluxDB uses _time, keep as-is
         if "_time" in df.columns:
             df["_time"] = pd.to_datetime(df["_time"], utc=True)
 
-        # Keep only needed columns
-        needed = ["_time", "distance_cm", "turbidity_state"]
+        needed = ["_time", "depth_cm", "ph", "tds_ppm", "temperature_c"]
         for col in needed:
             if col not in df.columns:
                 df[col] = None
@@ -97,10 +94,10 @@ def query_data(config: InfluxDBConfig = None, time_range_hours: int = 24):
 
 
 def get_latest_values(config: InfluxDBConfig = None, time_range_hours: int = 24):
-    """Get the latest distance and turbidity state.
+    """Get the latest water quality metrics.
 
     Returns:
-        dict with keys: distance_cm, turbidity_state, timestamp
+        dict with keys: depth_cm, ph, tds_ppm, temperature_c, timestamp
         Values are None if no data available.
     """
     if config is None:
@@ -109,45 +106,28 @@ def get_latest_values(config: InfluxDBConfig = None, time_range_hours: int = 24)
     df = query_data(config, time_range_hours)
 
     if df.empty:
-        return {"distance_cm": None, "turbidity_state": None, "timestamp": None}
+        return {"depth_cm": None, "ph": None, "tds_ppm": None, "temperature_c": None, "timestamp": None}
 
     last = df.iloc[-1]
     return {
-        "distance_cm": last.get("distance_cm"),
-        "turbidity_state": last.get("turbidity_state"),
+        "depth_cm": last.get("depth_cm"),
+        "ph": last.get("ph"),
+        "tds_ppm": last.get("tds_ppm"),
+        "temperature_c": last.get("temperature_c"),
         "timestamp": last.get("_time"),
     }
 
 
-TURBIDITY_LABELS = {0.0: "Clear", 1.0: "Turbid"}
-TURBIDITY_COLORS = {0.0: "#22c55e", 1.0: "#ef4444"}
-
-
-def turbidity_label(state):
-    """Convert turbidity float to human label."""
-    if state is None:
-        return "Unknown"
-    key = round(state)
-    return TURBIDITY_LABELS.get(key, "Unknown")
-
-
-def turbidity_color(state):
-    """Convert turbidity float to hex color."""
-    if state is None:
-        return "#9ca3af"
-    key = round(state)
-    return TURBIDITY_COLORS.get(key, "#9ca3af")
-
-
-def generate_summary(df, config, period_label):
+def generate_summary(df, config, period_label, time_range_hours=24):
     """Query Ollama for water quality summary.
 
     Yields string chunks from the LLM response stream.
 
     Args:
-        df: DataFrame with _time, distance_cm, turbidity_state columns.
+        df: DataFrame with _time, depth_cm, ph, tds_ppm, temperature_c columns.
         config: InfluxDBConfig with OLLAMA_URL/OLLAMA_MODEL env support.
         period_label: Human-readable period string (e.g. "daily", "weekly").
+        time_range_hours: Actual hour window for the prompt.
 
     Returns:
         Generator of response string chunks.
@@ -156,12 +136,13 @@ def generate_summary(df, config, period_label):
         yield "No data available for the selected period."
         return
 
-    # Build prompt from summary stats + sample data
     n_points = len(df)
     sample = df.tail(50)
 
-    dist_vals = sample["distance_cm"].dropna()
-    turb_vals = sample["turbidity_state"].dropna()
+    dist_vals = sample["depth_cm"].dropna()
+    ph_vals = sample["ph"].dropna()
+    tds_vals = sample["tds_ppm"].dropna()
+    temp_vals = sample["temperature_c"].dropna()
 
     if not dist_vals.empty:
         dist_min = dist_vals.min()
@@ -170,9 +151,26 @@ def generate_summary(df, config, period_label):
     else:
         dist_min = dist_max = dist_mean = None
 
-    turb_count = 0
-    if not turb_vals.empty:
-        turb_count = int(turb_vals.round().sum())
+    if not ph_vals.empty:
+        ph_min = ph_vals.min()
+        ph_max = ph_vals.max()
+        ph_mean = ph_vals.mean()
+    else:
+        ph_min = ph_max = ph_mean = None
+
+    if not tds_vals.empty:
+        tds_min = tds_vals.min()
+        tds_max = tds_vals.max()
+        tds_mean = tds_vals.mean()
+    else:
+        tds_min = tds_max = tds_mean = None
+
+    if not temp_vals.empty:
+        temp_min = temp_vals.min()
+        temp_max = temp_vals.max()
+        temp_mean = temp_vals.mean()
+    else:
+        temp_min = temp_max = temp_mean = None
 
     # Format sample rows for LLM
     rows = []
@@ -180,20 +178,34 @@ def generate_summary(df, config, period_label):
         t = row.get("_time")
         if hasattr(t, "isoformat"):
             t = t.isoformat()
-        d = row.get("distance_cm", "")
-        tb = row.get("turbidity_state", "")
-        rows.append(f"  {t} | dist={d} | turbidity={tb}")
+        d = row.get("depth_cm", "")
+        p = row.get("ph", "")
+        td = row.get("tds_ppm", "")
+        tm = row.get("temperature_c", "")
+        rows.append(f"  {t} | depth={d} | pH={p} | TDS={td} | temp={tm}")
     sample_text = "\n".join(rows)
 
+    time_min = sample["_time"].min()
+    time_max = sample["_time"].max()
+    if time_min == time_max:
+        time_span = ""
+    else:
+        time_span = f" ({time_min.strftime('%H:%M')} to {time_max.strftime('%H:%M')} UTC, {n_points} points in {time_range_hours}h window)"
+
     prompt = (
-        f"Analyze the following water reservoir data for the period: {period_label}.\n\n"
+        f"Analyze the following water reservoir data for the last {time_range_hours} hours ({period_label}).{time_span}\n\n"
         f"Stats:\n"
         f"  Data points: {n_points}\n"
-        f"  Distance (cm): min={dist_min:.1f} max={dist_max:.1f} mean={dist_mean:.1f}"
-        f"{' (no distance data)' if dist_min is None else ''}\n"
-        f"  Turbidity events (turbid): {turb_count}\n\n"
+        f"  Depth (cm): min={dist_min:.1f} max={dist_max:.1f} mean={dist_mean:.1f}"
+        f"{' (no depth data)' if dist_min is None else ''}\n"
+        f"  pH: min={ph_min:.2f} max={ph_max:.2f} mean={ph_mean:.2f}"
+        f"{' (no pH data)' if ph_min is None else ''}\n"
+        f"  TDS (ppm): min={tds_min:.1f} max={tds_max:.1f} mean={tds_mean:.1f}"
+        f"{' (no TDS data)' if tds_min is None else ''}\n"
+        f"  Temperature (°C): min={temp_min:.1f} max={temp_max:.1f} mean={temp_mean:.1f}"
+        f"{' (no temp data)' if temp_min is None else ''}\n\n"
         f"Sample data (last 50 points):\n{sample_text}\n\n"
-        f"Provide: water level trend, turbidity anomaly alerts, overall health assessment."
+        f"Provide: trends, anomaly alerts, overall water quality assessment."
     )
 
     ollama_url = os.environ.get("OLLAMA_URL", "http://gx10-ai:11434/v1")

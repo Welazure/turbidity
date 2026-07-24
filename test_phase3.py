@@ -116,15 +116,19 @@ def test_dw_3_2_queries_influxdb():
 
             config = InfluxDBConfig.from_env()
 
-            # Create test data
+            # Create test data for generate_summary
             now = datetime.now(timezone.utc)
             times = [now - timedelta(hours=i) for i in range(12)]
-            distances = [45.0 + i * 0.5 for i in range(12)]
-            turbidities = [0.0 if i % 3 != 0 else 1.0 for i in range(12)]
+            depths = [23.5 + i * 0.5 for i in range(12)]
+            phs = [7.0 + i * 0.05 for i in range(12)]
+            tds = [96.0 + i * 1.0 for i in range(12)]
+            temps = [25.0 + i * 0.1 for i in range(12)]
             df = pd.DataFrame({
                 "_time": times,
-                "distance_cm": distances,
-                "turbidity_state": turbidities,
+                "depth_cm": depths,
+                "ph": phs,
+                "tds_ppm": tds,
+                "temperature_c": temps,
             })
 
             # Call generate_summary
@@ -176,8 +180,10 @@ def test_dw_3_3_calls_ollama():
             now = datetime.now(timezone.utc)
             df = pd.DataFrame({
                 "_time": [now, now - timedelta(hours=1)],
-                "distance_cm": [45.0, 46.0],
-                "turbidity_state": [0.0, 1.0],
+                "depth_cm": [45.0, 46.0],
+                "ph": [7.0, 7.2],
+                "tds_ppm": [96.0, 98.0],
+                "temperature_c": [25.0, 25.5],
             })
 
             list(generate_summary(df, config, "daily"))
@@ -216,8 +222,10 @@ def test_dw_3_3_response_chunks_yielded():
             now = datetime.now(timezone.utc)
             df = pd.DataFrame({
                 "_time": [now],
-                "distance_cm": [45.0],
-                "turbidity_state": [0.0],
+                "depth_cm": [45.0],
+                "ph": [7.0],
+                "tds_ppm": [96.0],
+                "temperature_c": [25.0],
             })
 
             result = generate_summary(df, config, "daily")
@@ -279,8 +287,10 @@ def test_dw_3_5_error_handling():
             now = datetime.now(timezone.utc)
             df = pd.DataFrame({
                 "_time": [now],
-                "distance_cm": [45.0],
-                "turbidity_state": [0.0],
+                "depth_cm": [45.0],
+                "ph": [7.0],
+                "tds_ppm": [96.0],
+                "temperature_c": [25.0],
             })
 
             # Should not raise, should handle gracefully

@@ -38,23 +38,20 @@ def test_dw_1_1_env_template_has_measurement():
     assert "INFLUXDB_MEASUREMENT" in content, ".env.template missing INFLUXDB_MEASUREMENT"
 
 
-def test_dw_1_2_env_template_has_distance_field():
-    """DW-1.2: .env.template must include distance field name and type."""
+def test_dw_1_2_env_template_has_depth_field():
+    """DW-1.2: .env.template must include depth field name."""
     assert os.path.exists(ENV_TEMPLATE_PATH)
     with open(ENV_TEMPLATE_PATH) as f:
         content = f.read()
-    assert "INFLUXDB_DISTANCE_FIELD" in content, ".env.template missing INFLUXDB_DISTANCE_FIELD"
-    assert "INFLUXDB_DISTANCE_TYPE" in content, ".env.template missing INFLUXDB_DISTANCE_TYPE"
+    assert "INFLUXDB_DEPTH_FIELD" in content, ".env.template missing INFLUXDB_DEPTH_FIELD"
 
 
-def test_dw_1_3_env_template_has_turbidity_field():
-    """DW-1.3: .env.template must include turbidity field name, type, possible values."""
+def test_dw_1_3_env_template_has_ph_field():
+    """DW-1.3: .env.template must include pH field name."""
     assert os.path.exists(ENV_TEMPLATE_PATH)
     with open(ENV_TEMPLATE_PATH) as f:
         content = f.read()
-    assert "INFLUXDB_TURBIDITY_FIELD" in content, ".env.template missing INFLUXDB_TURBIDITY_FIELD"
-    assert "INFLUXDB_TURBIDITY_TYPE" in content, ".env.template missing INFLUXDB_TURBIDITY_TYPE"
-    assert "INFLUXDB_TURBIDITY_VALUES" in content, ".env.template missing INFLUXDB_TURBIDITY_VALUES"
+    assert "INFLUXDB_PH_FIELD" in content, ".env.template missing INFLUXDB_PH_FIELD"
 
 
 def test_dw_1_5_env_template_connection_vars():
@@ -77,11 +74,10 @@ REQUIRED_VARS = [
     "INFLUXDB_ORG",
     "INFLUXDB_BUCKET",
     "INFLUXDB_MEASUREMENT",
-    "INFLUXDB_DISTANCE_FIELD",
-    "INFLUXDB_DISTANCE_TYPE",
-    "INFLUXDB_TURBIDITY_FIELD",
-    "INFLUXDB_TURBIDITY_TYPE",
-    "INFLUXDB_TURBIDITY_VALUES",
+    "INFLUXDB_DEPTH_FIELD",
+    "INFLUXDB_PH_FIELD",
+    "INFLUXDB_TDS_FIELD",
+    "INFLUXDB_TEMP_FIELD",
 ]
 
 
@@ -176,8 +172,8 @@ if __name__ == "__main__":
     test_functions = [
         test_dw_1_4_env_template_has_org,
         test_dw_1_1_env_template_has_measurement,
-        test_dw_1_2_env_template_has_distance_field,
-        test_dw_1_3_env_template_has_turbidity_field,
+        test_dw_1_2_env_template_has_depth_field,
+        test_dw_1_3_env_template_has_ph_field,
         test_dw_1_5_env_template_connection_vars,
         test_dw_1_5_env_template_all_vars_present,
         test_discover_script_exists,

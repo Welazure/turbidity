@@ -1,17 +1,18 @@
 """Streamlit dashboard for water reservoir monitoring.
 
-Shows distance (water level) chart with turbidity overlay,
-status cards, time range selector, and auto-refresh toggle.
+Shows four status cards (depth, pH, TDS, temperature) with time range selector,
+auto-refresh toggle, and LLM-generated water quality summaries.
 """
 
 from datetime import datetime, timedelta, timezone
 
-import altair as alt
 import pandas as pd
 import streamlit as st
 from streamlit_autorefresh import st_autorefresh
 
 import influx
+
+import altair as alt
 
 
 TIME_RANGES = {"1m": 1/60, "5m": 5/60, "15m": 15/60, "30m": 30/60, "1h": 1, "6h": 6, "24h": 24, "7d": 168}
@@ -25,55 +26,14 @@ def cached_query(time_range_hours: int):
     return influx.query_data(config, time_range_hours)
 
 
+LATEST_WINDOW_HOURS = 2
+
+
 @st.cache_data(ttl=60)
-def cached_latest(time_range_hours: int):
-    """Cached latest values wrapper for Streamlit."""
+def cached_latest(_unused_time_range_hours: int):
+    """Cached latest values wrapper — always queries the last 2h regardless of chart window."""
     config = influx.InfluxDBConfig.from_env()
-    return influx.get_latest_values(config, time_range_hours)
-
-
-def build_chart(df):
-    """Build Altair layered chart: line + colored scatter."""
-    if df.empty:
-        return None
-
-    chart_df = df.copy()
-    # Convert UTC to local time; Altair doesn't handle timezone-aware datetimes well
-    if "_time" in chart_df.columns:
-        offset = datetime.now().astimezone().utcoffset()
-        if offset.total_seconds() != 0:
-            chart_df["_time"] = chart_df["_time"] + pd.Timedelta(seconds=offset.total_seconds())
-        chart_df["_time"] = chart_df["_time"].dt.tz_localize(None)
-
-    # Line layer: distance over time (only rows where distance exists)
-    line_df = chart_df.dropna(subset=["distance_cm"]).copy()
-
-    line = alt.Chart(line_df).mark_line(interpolate="monotone", strokeWidth=2).encode(
-        x=alt.X("_time:T", title="Time"),
-        y=alt.Y("distance_cm:Q", title="Distance (cm)"),
-    )
-
-    # Scatter layer: turbidity overlay
-    scatter_df = chart_df.dropna(subset=["turbidity_state"]).copy()
-    scatter_df["turb_label"] = scatter_df["turbidity_state"].apply(influx.turbidity_label)
-
-    scatter = alt.Chart(scatter_df).mark_point(size=80, filled=True).encode(
-        x=alt.X("_time:T", title="Time"),
-        y=alt.Y("distance_cm:Q"),
-        color=alt.Color(
-            "turbidity_state:Q",
-            scale=alt.Scale(domain=[0, 1], range=["#22c55e", "#ef4444"]),
-            legend=None,
-            title=None,
-        ),
-        tooltip=["_time:T", "distance_cm:Q", "turb_label:N"],
-    )
-
-    chart = (line + scatter).properties(
-        width=700,
-        height=400,
-    )
-    return chart
+    return influx.get_latest_values(config, LATEST_WINDOW_HOURS)
 
 
 def main():
@@ -119,11 +79,11 @@ def main():
         else:
             st.markdown("")
     with col5:
-        st.button("⟳", on_click=st.rerun)
-    with col6:
-        st.markdown("")
+        with st.form("refresh_form", border=False):
+            st.form_submit_button("⟳")
 
-    st_autorefresh(interval=st.session_state.refresh_interval * 1000, key="auto-refresh")
+    if auto_refresh and "refresh_interval" in st.session_state:
+        st_autorefresh(interval=st.session_state.refresh_interval * 1000, key="auto-refresh")
 
     with st.container():
         render_dashboard(time_range, auto_refresh)
@@ -140,42 +100,44 @@ def render_dashboard(time_range, auto_refresh):
         st.error(f"Connection failed: {e}")
         return
 
-    if latest["distance_cm"] is None:
-        st.warning("No data in selected time range.")
-        return
-
-    c1, c2 = st.columns(2)
+    c1, c2, c3, c4 = st.columns(4)
     with c1:
-        dist = latest["distance_cm"]
+        dist = latest["depth_cm"]
         if dist is not None:
-            st.metric("Distance (water level)", f"{dist:.1f} cm")
+            st.metric("Depth", f"{dist:.1f} cm")
         else:
-            st.metric("Distance (water level)", "N/A")
+            st.metric("Depth", "N/A")
     with c2:
-        turb = latest["turbidity_state"]
-        label = influx.turbidity_label(turb)
-        color = influx.turbidity_color(turb)
-        if turb is not None:
-            st.metric("Turbidity State", f"{label}", delta_color="off")
+        ph = latest["ph"]
+        if ph is not None:
+            st.metric("pH", f"{ph:.2f}")
         else:
-            st.metric("Turbidity State", "N/A")
+            st.metric("pH", "N/A")
+    with c3:
+        tds = latest["tds_ppm"]
+        if tds is not None:
+            st.metric("TDS", f"{tds:.1f} ppm")
+        else:
+            st.metric("TDS", "N/A")
+    with c4:
+        temp = latest["temperature_c"]
+        if temp is not None:
+            st.metric("Temperature", f"{temp:.1f} °C")
+        else:
+            st.metric("Temperature", "N/A")
 
-    # --- Chart ---
+    # --- Chart: four metrics over time ---
     try:
-        df = cached_query(hours)
+        chart_df = cached_query(hours)
     except influx.InfluxDBError as e:
         st.error(f"Connection failed: {e}")
         return
 
-    if df.empty:
-        st.info("No data in selected time range. Try a wider time range.")
-        return
-
-    chart = build_chart(df)
-    if chart:
-        st.altair_chart(chart, use_container_width=True)
+    if not chart_df.empty and not chart_df["_time"].isna().all():
+        st.subheader("Metrics Over Time")
+        st.altair_chart(render_metrics_chart(chart_df), use_container_width=True)
     else:
-        st.info("No chart data available.")
+        st.info("No data available for the selected time range.")
 
     # --- LLM Summary ---
     st.divider()
@@ -230,6 +192,56 @@ def render_dashboard(time_range, auto_refresh):
 
     if st.session_state.summary_result:
         st.markdown(st.session_state.summary_result)
+
+
+def render_metrics_chart(df):
+    """Render a single graph with four lines, each on its own y-axis scale."""
+    df = df.dropna(subset=["_time"])
+
+    base = alt.Chart(df).encode(
+        x=alt.X("_time:T", title="Time", axis=alt.Axis(format="%H:%M")),
+    )
+
+    chart = base.mark_line(interpolate="monotone").encode(
+        color=alt.value("#3b82f6"),
+    )
+
+    # Depth line
+    depth_line = base.mark_line(interpolate="monotone").encode(
+        y=alt.Y("depth_cm:Q", axis=alt.Axis(title="Depth (cm)")),
+        color=alt.value("#3b82f6"),
+    )
+
+    # pH line — second y-axis
+    ph_line = base.mark_line(interpolate="monotone").encode(
+        y=alt.Y("ph:Q", axis=alt.Axis(title="pH", grid=False)),
+        color=alt.value("#a855f7"),
+    )
+
+    # TDS line — third y-axis
+    tds_line = base.mark_line(interpolate="monotone").encode(
+        y=alt.Y("tds_ppm:Q", axis=alt.Axis(title="TDS (ppm)", grid=False)),
+        color=alt.value("#10b981"),
+    )
+
+    # Temperature line — fourth y-axis
+    temp_line = base.mark_line(interpolate="monotone").encode(
+        y=alt.Y("temperature_c:Q", axis=alt.Axis(title="Temp (°C)", grid=False)),
+        color=alt.value("#f59e0b"),
+    )
+
+    # Tooltip showing all four metrics on hover
+    hover = alt.selection_point(
+        fields=["_time"], nearest=True, on="mouseover", empty="none"
+    )
+    point = base.mark_point().add_params(hover).encode(
+        opacity=alt.condition(hover, alt.value(1), alt.value(0)),
+    )
+
+    return (depth_line + ph_line + tds_line + temp_line + point
+            ).configure_view(strokeWidth=0).configure_axis(
+        labelFontSize=10
+    ).properties(height=300)
 
 
 if __name__ == "__main__":

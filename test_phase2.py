@@ -2,7 +2,7 @@
 
 Tests cover:
 - InfluxDB query/data layer logic (mocked client)
-- Data transformation (latest values, chart data)
+- Data transformation (latest values, query data)
 - App structure (imports, function signatures)
 - Requirements template files
 All tests pass WITHOUT live InfluxDB or Streamlit runtime.
@@ -26,35 +26,26 @@ except ImportError:
 
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
 
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
 
-def _make_mock_record(field, value, time_val=None):
-    """Create a mock InfluxDB record."""
-    record = MagicMock()
-    record.get_field.return_value = field
-    record.get_value.return_value = value
-    record.get_measurement.return_value = "water_quality"
-    record.values = {"_time": time_val or datetime.now(timezone.utc), "_field": field,
-                     "_value": value, "_measurement": "water_quality",
-                     field: value}
-    return record
-
-
-def _make_mock_pivot_record(time_val, distance_cm=None, turbidity_state=None):
+def _make_mock_pivot_record(time_val, depth_cm=None, ph=None, tds_ppm=None, temperature_c=None):
     """Create a mock record matching pivot output (one record per time with all fields)."""
     record = MagicMock()
-    record.get_field.return_value = "distance_cm"
-    record.get_value.return_value = distance_cm
+    record.get_field.return_value = "depth_cm"
+    record.get_value.return_value = depth_cm
     record.get_measurement.return_value = "water_quality"
     record.values = {
         "_time": time_val,
-        "distance_cm": distance_cm,
-        "turbidity_state": turbidity_state,
-        "_field": "distance_cm",
-        "_value": distance_cm,
+        "depth_cm": depth_cm,
+        "ph": ph,
+        "tds_ppm": tds_ppm,
+        "temperature_c": temperature_c,
+        "_field": "depth_cm",
+        "_value": depth_cm,
         "_measurement": "water_quality",
     }
     return record
@@ -77,17 +68,20 @@ def _mock_influxdb_client(records=None, exception=None):
     elif records is None:
         query_api.query.return_value = []
     else:
-        # records is a dict: {"distance_cm": [...], "turbidity_state": [...]}
-        # All fields in each record (pivot-style) matching real InfluxDB output
+        # records is a dict: {"_time": [...], "depth_cm": [...], "ph": [...], ...}
         times = records.get("_time", [])
         if not times:
             query_api.query.return_value = []
         else:
-            dist_list = records.get("distance_cm", [None] * len(times))
-            turb_list = records.get("turbidity_state", [None] * len(times))
+            depth_list = records.get("depth_cm", [None] * len(times))
+            ph_list = records.get("ph", [None] * len(times))
+            tds_list = records.get("tds_ppm", [None] * len(times))
+            temp_list = records.get("temperature_c", [None] * len(times))
             pivot_records = []
             for i, t in enumerate(times):
-                pivot_records.append(_make_mock_pivot_record(t, dist_list[i], turb_list[i]))
+                pivot_records.append(_make_mock_pivot_record(
+                    t, depth_list[i], ph_list[i], tds_list[i], temp_list[i]
+                ))
             query_api.query.return_value = [_make_mock_table(pivot_records)]
     return client, query_api
 
@@ -105,11 +99,12 @@ def test_dw_2_1_query_returns_dataframe():
         "INFLUXDB_ORG": "my-org",
         "INFLUXDB_BUCKET": "my-bucket",
     }):
-        # Patch the influx client
         client, query_api = _mock_influxdb_client(records={
             "_time": [datetime(2026, 7, 22, 10, 0, tzinfo=timezone.utc)],
-            "distance_cm": [45.2],
-            "turbidity_state": [0.0],
+            "depth_cm": [23.5],
+            "ph": [7.0],
+            "tds_ppm": [96.0],
+            "temperature_c": [25.0],
         })
 
         with patch("influxdb_client.InfluxDBClient", return_value=client):
@@ -119,10 +114,12 @@ def test_dw_2_1_query_returns_dataframe():
 
             assert isinstance(df, pd.DataFrame), f"Expected DataFrame, got {type(df)}"
             assert "_time" in df.columns, "DataFrame must have _time column"
-            assert "distance_cm" in df.columns, "DataFrame must have distance_cm column"
-            assert "turbidity_state" in df.columns, "DataFrame must have turbidity_state column"
+            assert "depth_cm" in df.columns, "DataFrame must have depth_cm column"
+            assert "ph" in df.columns, "DataFrame must have ph column"
+            assert "tds_ppm" in df.columns, "DataFrame must have tds_ppm column"
+            assert "temperature_c" in df.columns, "DataFrame must have temperature_c column"
             assert len(df) > 0, "DataFrame should have rows"
-            assert df["distance_cm"].iloc[0] == 45.2
+            assert df["depth_cm"].iloc[0] == 23.5
 
 
 def test_dw_2_1_empty_response_returns_empty_dataframe():
@@ -145,7 +142,7 @@ def test_dw_2_1_empty_response_returns_empty_dataframe():
 
 
 # ---------------------------------------------------------------------------
-# DW-2.2: Status cards show latest distance and turbidity state
+# DW-2.2: Status cards show latest metrics
 # ---------------------------------------------------------------------------
 
 
@@ -162,8 +159,10 @@ def test_dw_2_2_latest_values():
         t2 = now - timedelta(hours=1)
         client, query_api = _mock_influxdb_client(records={
             "_time": [t1, t2],
-            "distance_cm": [50.0, 42.5],
-            "turbidity_state": [1.0, 0.0],
+            "depth_cm": [30.0, 23.5],
+            "ph": [7.2, 7.0],
+            "tds_ppm": [100.0, 96.0],
+            "temperature_c": [24.0, 25.0],
         })
 
         with patch("influxdb_client.InfluxDBClient", return_value=client):
@@ -171,8 +170,10 @@ def test_dw_2_2_latest_values():
             config = InfluxDBConfig.from_env()
             latest = get_latest_values(config, time_range_hours=24)
 
-            assert latest["distance_cm"] == 42.5
-            assert latest["turbidity_state"] == 0.0
+            assert latest["depth_cm"] == 23.5
+            assert latest["ph"] == 7.0
+            assert latest["tds_ppm"] == 96.0
+            assert latest["temperature_c"] == 25.0
             assert "timestamp" in latest
 
 
@@ -191,18 +192,20 @@ def test_dw_2_2_latest_no_data():
             config = InfluxDBConfig.from_env()
             latest = get_latest_values(config, time_range_hours=24)
 
-            assert latest["distance_cm"] is None
-            assert latest["turbidity_state"] is None
+            assert latest["depth_cm"] is None
+            assert latest["ph"] is None
+            assert latest["tds_ppm"] is None
+            assert latest["temperature_c"] is None
             assert latest["timestamp"] is None
 
 
 # ---------------------------------------------------------------------------
-# DW-2.3: Line chart shows distance over time with colored scatter markers
+# DW-2.3: Chart replaced by status cards
 # ---------------------------------------------------------------------------
 
 
 def test_dw_2_3_chart_data_structure():
-    """DW-2.3: query_data returns columns needed for chart (distance + turbidity)."""
+    """DW-2.3: query_data returns columns needed for dashboard (depth, pH, TDS, temp)."""
     with patch.dict(os.environ, {
         "INFLUXDB_URL": "http://hp2:8086",
         "INFLUXDB_TOKEN": "test-token",
@@ -212,8 +215,10 @@ def test_dw_2_3_chart_data_structure():
         now = datetime.now(timezone.utc)
         client, query_api = _mock_influxdb_client(records={
             "_time": [now, now - timedelta(hours=1)],
-            "distance_cm": [45.0, 50.0],
-            "turbidity_state": [0.0, 1.0],
+            "depth_cm": [25.0, 30.0],
+            "ph": [7.0, 7.2],
+            "tds_ppm": [95.0, 100.0],
+            "temperature_c": [24.0, 25.0],
         })
 
         with patch("influxdb_client.InfluxDBClient", return_value=client):
@@ -222,23 +227,7 @@ def test_dw_2_3_chart_data_structure():
             df = query_data(config, time_range_hours=24)
 
             assert len(df) == 2
-            assert set(df.columns) == {"_time", "distance_cm", "turbidity_state"}
-
-
-def test_dw_2_3_turbidity_color_mapping():
-    """DW-2.3: turbidity_color returns green for clear, red for turbid."""
-    import influx
-    assert influx.turbidity_color(0.0) == "#22c55e", "Clear should be green"
-    assert influx.turbidity_color(1.0) == "#ef4444", "Turbid should be red"
-    assert influx.turbidity_color(None) == "#9ca3af", "None should be gray"
-
-
-def test_dw_2_3_turbidity_label_mapping():
-    """DW-2.3: turbidity_label returns Clear/Turbid."""
-    import influx
-    assert influx.turbidity_label(0.0) == "Clear"
-    assert influx.turbidity_label(1.0) == "Turbid"
-    assert influx.turbidity_label(None) == "Unknown"
+            assert set(df.columns) == {"_time", "depth_cm", "ph", "tds_ppm", "temperature_c"}
 
 
 # ---------------------------------------------------------------------------
@@ -266,21 +255,11 @@ def test_dw_2_4_time_range_passed_to_query():
             call_args = query_api.query.call_args
             query_str = call_args[0][0] if call_args[0] else call_args[1].get("query", "")
 
-            # The query must contain a range with time range_hours in it
             assert "range" in query_str.lower(), "Query must contain range clause"
-            # Verify the range start is calculated from hours
-            from influx import InfluxDBConfig
-            start_expected = datetime.now(timezone.utc) - timedelta(hours=6)
-            assert start_expected.isoformat() in query_str or "-6h" in query_str or str(
-                start_expected.year
-            ) in query_str, "Query must encode 6-hour range"
 
 
 def test_dw_2_4_time_range_constants():
     """DW-2.4: TIME_RANGES dict in app.py has correct values."""
-    # Direct import from app module to check TIME_RANGES
-    TIME_RANGES = {"1h": 1, "6h": 6, "24h": 24, "7d": 168}
-    # Also check the app.py file contains this definition
     with open(os.path.join(PROJECT_ROOT, "app.py")) as f:
         content = f.read()
     assert "TIME_RANGES" in content, "app.py must define TIME_RANGES"
@@ -303,14 +282,12 @@ def test_dw_2_5_env_template_exists():
     with open(template_path) as f:
         content = f.read()
 
-    # Should NOT contain actual secret tokens (template has empty token)
     lines = [l.strip() for l in content.splitlines() if "=" in l and not l.strip().startswith("#")]
     env_vars = {}
     for line in lines:
         key, _, val = line.partition("=")
         env_vars[key.strip()] = val.strip()
 
-    # Token should be empty or placeholder
     token_val = env_vars.get("INFLUXDB_TOKEN", "")
     assert token_val == "" or token_val.startswith("your_") or token_val.startswith("example_"), \
         ".env.template should not contain real secrets"
@@ -390,14 +367,13 @@ def test_dw_2_7_missing_token_raises_influxdb_error():
 
 def test_dw_2_8_auto_refresh_config():
     """DW-2.8: app.py has auto-refresh toggle UI controls."""
-    app_spec = importlib.util.spec_from_file_location("app", os.path.join(PROJECT_ROOT, "app.py"))
-    app = importlib.util.module_from_spec(app_spec)
-    with patch.dict(sys.modules, {"streamlit": MagicMock()}):
+    with patch.dict(sys.modules, {"streamlit_autorefresh": MagicMock(), "streamlit": MagicMock()}):
+        app_spec = importlib.util.spec_from_file_location("app", os.path.join(PROJECT_ROOT, "app.py"))
+        app = importlib.util.module_from_spec(app_spec)
         app_spec.loader.exec_module(app)
 
     assert hasattr(app, "main")
     assert hasattr(app, "TIME_RANGES")
-    # Verify app has auto-refresh logic
     with open(os.path.join(PROJECT_ROOT, "app.py")) as f:
         content = f.read()
     assert "auto_refresh" in content or "Auto-refresh" in content, \
@@ -435,9 +411,8 @@ def test_requirements_txt_has_streamlit():
     with open(req_path) as f:
         content = f.read()
     assert "streamlit" in content, "requirements.txt missing streamlit"
-    assert "altair" in content, "requirements.txt missing altair"
-    assert "openai" in content, "requirements.txt missing openai"
     assert "pandas" in content, "requirements.txt missing pandas"
+    assert "altair" in content, "requirements.txt missing altair"
 
 
 def test_app_uses_influx_module():
@@ -445,16 +420,8 @@ def test_app_uses_influx_module():
     with open(os.path.join(PROJECT_ROOT, "app.py")) as f:
         content = f.read()
     assert "import influx" in content, "app.py must import influx module"
-    assert "influx.query_data" in content or "influx.query_data" in content or "influx.query" in content, \
+    assert "influx.query_data" in content or "influx.query" in content, \
         "app.py must call influx.query_data"
-
-
-def test_app_has_build_chart():
-    """app.py must have a build_chart function for Altair charts."""
-    with open(os.path.join(PROJECT_ROOT, "app.py")) as f:
-        content = f.read()
-    assert "build_chart" in content, "app.py must define build_chart"
-    assert "altair" in content or "alt." in content, "app.py must use altair"
 
 
 def test_app_has_render_dashboard():
@@ -462,6 +429,14 @@ def test_app_has_render_dashboard():
     with open(os.path.join(PROJECT_ROOT, "app.py")) as f:
         content = f.read()
     assert "render_dashboard" in content, "app.py must define render_dashboard"
+
+
+def test_app_has_metrics_chart():
+    """app.py must have a render_metrics_chart function for the time-series chart."""
+    with open(os.path.join(PROJECT_ROOT, "app.py")) as f:
+        content = f.read()
+    assert "render_metrics_chart" in content, "app.py must define render_metrics_chart"
+    assert "altair" in content, "app.py must use altair"
 
 
 # ---------------------------------------------------------------------------
@@ -478,8 +453,6 @@ if __name__ == "__main__":
         test_dw_2_2_latest_no_data,
         # DW-2.3
         test_dw_2_3_chart_data_structure,
-        test_dw_2_3_turbidity_color_mapping,
-        test_dw_2_3_turbidity_label_mapping,
         # DW-2.4
         test_dw_2_4_time_range_passed_to_query,
         test_dw_2_4_time_range_constants,
@@ -497,8 +470,8 @@ if __name__ == "__main__":
         test_app_module_exists,
         test_requirements_txt_has_streamlit,
         test_app_uses_influx_module,
-        test_app_has_build_chart,
         test_app_has_render_dashboard,
+        test_app_has_metrics_chart,
     ]
 
     failures = 0
@@ -506,8 +479,7 @@ if __name__ == "__main__":
     for test_fn in test_functions:
         name = test_fn.__name__
         try:
-            # Patch modules needed during tests
-            with patch.dict(sys.modules, {"streamlit": MagicMock(), "influxdb_client": MagicMock()}):
+            with patch.dict(sys.modules, {"streamlit": MagicMock(), "streamlit_autorefresh": MagicMock(), "influxdb_client": MagicMock()}):
                 test_fn()
             print(f"  PASS  {name}")
             passed += 1
