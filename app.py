@@ -81,50 +81,50 @@ def main():
     st.title("Water Reservoir Dashboard")
 
     # --- Controls row ---
-    col_ctrl1, col_ctrl2, col_ctrl3, col_ctrl4 = st.columns([3, 1.5, 0.5, 1])
-    with col_ctrl1:
+    if "refresh_time" not in st.session_state:
+        st.session_state.refresh_time = datetime.now()
+
+    col1, col2, col3, col4, col5, col6 = st.columns(6)
+    with col1:
         time_range = st.radio(
             "Time Range",
             options=list(TIME_RANGES.keys()),
             horizontal=True,
             label_visibility="collapsed",
         )
-    with col_ctrl2:
+    with col2:
         auto_refresh = st.toggle("Auto-refresh", value=False)
-    with col_ctrl3:
-        refresh_btn = st.button("⟳", use_container_width=True)
-        if refresh_btn:
-            st.rerun()
-
-    # --- Countdown ---
-    if "refresh_time" not in st.session_state:
-        st.session_state.refresh_time = datetime.now()
-    if auto_refresh:
-        if "refresh_interval" not in st.session_state:
-            st.session_state.refresh_interval = 30
-        interval = st.selectbox(
-            "",
-            options=REFRESH_INTERVALS,
-            index=REFRESH_INTERVALS.index(st.session_state.refresh_interval),
-            label_visibility="collapsed",
-            key="interval_select",
-        )
-        if interval != st.session_state.refresh_interval:
-            st.session_state.refresh_interval = interval
-            st.session_state.refresh_time = datetime.now()
-
-        elapsed = (datetime.now() - st.session_state.refresh_time).total_seconds()
-        if elapsed >= interval:
-            st.session_state.refresh_time = datetime.now()
+    with col3:
+        if auto_refresh:
+            if "refresh_interval" not in st.session_state:
+                st.session_state.refresh_interval = 30
+            interval = st.selectbox(
+                "Interval",
+                options=REFRESH_INTERVALS,
+                index=REFRESH_INTERVALS.index(st.session_state.refresh_interval),
+                label_visibility="collapsed",
+            )
+            if interval != st.session_state.refresh_interval:
+                st.session_state.refresh_interval = interval
+                st.session_state.refresh_time = datetime.now()
         else:
-            remaining = st.empty()
-            remaining.info(f"Next refresh in {max(0, int(interval - elapsed))}s")
-
-        st_autorefresh(interval=st.session_state.refresh_interval * 1000, key="auto-refresh")
-    else:
+            st.markdown("")
+    with col4:
+        if auto_refresh:
+            elapsed = (datetime.now() - st.session_state.refresh_time).total_seconds()
+            if elapsed >= st.session_state.refresh_interval:
+                st.session_state.refresh_time = datetime.now()
+            else:
+                st.markdown(f"**Next refresh in {max(0, int(st.session_state.refresh_interval - elapsed))}s**")
+        else:
+            st.markdown("")
+    with col5:
+        st.button("⟳", on_click=st.rerun)
+    with col6:
         st.markdown("")
 
-    # Capture button state before auto-refresh reset
+    st_autorefresh(interval=st.session_state.refresh_interval * 1000, key="auto-refresh")
+
     with st.container():
         render_dashboard(time_range, auto_refresh)
 
